@@ -26,10 +26,13 @@ GitHub Actions
   ├─ check-yukawatan (ジョブ内で5分ごと)
   └─ check-losier   (ジョブ内で15分ごと)
        └─ tablecheck_watcher
-       ├─ TableCheck の予約ページが使う内部API
-       │    GET /ja/shops/{店舗slug}/available/timetable
-       │  を週単位でページングし、店舗ごとの監視期間の空き枠を取得
+       ├─ TableCheck の予約ページが使う内部APIで空き枠を取得
        │  (監視する人数ごとに別々に問い合わせる)
+       │   ・旧UIの店舗 (ロオジエ等, api.mode = "timetable"):
+       │       GET /ja/shops/{店舗slug}/available/timetable を週単位でページング
+       │   ・新しい予約アプリの店舗 (ユカワタン, api.mode = "booking"):
+       │       POST production-booking.tablecheck.com/v2/booking/availability_v5/grid
+       │       を監視日ごとに 12:00・18:00 起点で問い合わせ (前後約3時間の空き枠が返る)
        ├─ 店舗別の状態ファイルと比較して「新たに空いた枠」を検出
        └─ 新たな空きがあれば ntfy にプッシュ通知
             (状態ファイルはリポジトリにコミットして次回に引き継ぐ)
@@ -41,6 +44,24 @@ GitHub Actions
   タイムテーブルAPIは1名でも空きを返しますが、実際には予約できないため通知がすべて無駄になります
   (詳細は下記「1名を監視してはいけない理由」)
 - チェックの失敗が続いた場合 (サイト仕様変更など) は、一度だけ警告通知が届きます
+
+### 新しい予約アプリの店舗 (api.mode = "booking")
+
+TableCheck は店舗ごとに新しい予約アプリ (`https://www.tablecheck.com/ja/{店舗slug}/reserve`) へ
+移行しており、移行済みの店舗では旧UIの `available/timetable` が `{"status": "disabled"}` を返します
+(ユカワタンで 2026-12 に確認)。この場合は設定ファイルで
+
+```toml
+[search]
+dates = ["2026-12-25"]   # booking 方式では監視日を1〜14日で明示する
+
+[api]
+mode = "booking"
+```
+
+とすると、予約アプリが空席表示に使う API で空きを確認します。どれも予約ページの閲覧時に
+呼ばれる読み取り専用のAPIで、予約やカート (席の仮押さえ) は作りません。
+どちらの方式の店舗かは `probe-reservation-site` の `tablecheck-shop` で確認できます (下記)。
 
 ## セットアップ
 
@@ -201,7 +222,7 @@ HTTP 429      → 該当ワークフローだけ30分休止
 - 店舗別の状態ファイルは空き状況が変化したときだけコミットされます。変化がない場合も
   週1回だけ更新し、リポジトリの活動を保ちます
   (public リポジトリは60日間活動がないと定期実行が自動停止されるため)。
-- TableCheck への問い合わせは、ユカワタンが約1リクエスト/5分 (12/25の1日だけのため)、
+- TableCheck への問い合わせは、ユカワタンが約2リクエスト/5分 (12/25の1日をランチ・ディナー起点の2回)、
   ロオジエが約16リクエスト/15分です (ロオジエ停止中の現在は **約12リクエスト/時**)。
   リクエスト間には1秒の待機を入れています。
 
@@ -224,8 +245,11 @@ NTFY_TOPIC=あなたのトピック scripts/check_all.sh check
 
 - **「チェックが失敗しています」の通知が来た**:
   TableCheck 側の仕様変更の可能性があります。
-  **Actions → probe-tablecheck-api → Run workflow** を実行すると、
+  **Actions → probe-reservation-site → Run workflow** を実行すると、
   現在のAPIの応答がログに出るので原因調査に使えます。
+  - `site = tablecheck-shop`, `target = 店舗slug`, `date = 監視日` … 新旧どちらの予約画面か、
+    その日の時間枠と空き (○/×)、予約アプリのAPI定義の一覧を表示 (ユカワタンはこちら)
+  - `site = tablecheck` … 旧UIの店舗の人数セレクタや1名枠の予約可否を確認
 - **HTTP 429**: 該当店舗のワークフローだけ30分休止し、もう一方の監視は継続します。
 - **通知が多すぎる/少なすぎる**: `config.toml` の `time_ranges` や `dates` で絞り込めます。
 

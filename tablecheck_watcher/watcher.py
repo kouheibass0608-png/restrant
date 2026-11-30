@@ -90,13 +90,11 @@ def format_date_ja(date_s: str) -> str:
 def reserve_url(
     cfg: Config, num_people: int, date_s: str | None = None, hhmm: str | None = None
 ) -> str:
-    url = (
-        f"https://www.tablecheck.com/{cfg.locale}/shops/{cfg.shop_slug}/reserve"
-        f"?num_people={num_people}"
-    )
+    url = f"{cfg.reserve_page_url}?num_people={num_people}"
     if date_s:
         url += f"&start_date={date_s}"
-        if hhmm:
+        # 新しい予約アプリでの start_time の解釈は未確認のため、時刻は旧UIの店舗だけ指定する
+        if hhmm and cfg.api_mode != "booking":
             h, m = hhmm.split(":")
             url += f"&start_time={int(h) * 3600 + int(m) * 60}"
     return url
@@ -243,7 +241,7 @@ def run(cfg: Config, state_path: str, *, dry_run: bool = False) -> int:
             cfg.ntfy,
             f"空席監視を開始しました: {name}",
             "\n".join(body_lines),
-            click=reserve_url(cfg, max(cfg.party_sizes)),
+            click=reserve_url(cfg, max(cfg.party_sizes), dates[0] if len(dates) == 1 else None),
             priority=3,
             tags=["eyes"],
         )

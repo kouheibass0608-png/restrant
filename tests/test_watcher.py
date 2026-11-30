@@ -100,6 +100,14 @@ class FormattingTest(unittest.TestCase):
             "?num_people=2&start_date=2026-08-15&start_time=66600",
         )
 
+    def test_reserve_url_for_booking_app_shop(self):
+        cfg = Config(shop_slug="blestoncourt-yukawatan", locale="ja", api_mode="booking")
+        self.assertEqual(
+            reserve_url(cfg, 2, "2026-12-25", "18:00"),
+            "https://www.tablecheck.com/ja/blestoncourt-yukawatan/reserve"
+            "?num_people=2&start_date=2026-12-25",
+        )
+
     def test_build_vacancy_message_single_size(self):
         cfg = Config(shop_slug="joelrobuchon", shop_name="テスト店", party_sizes=[2])
         title, msg, click = build_vacancy_message(

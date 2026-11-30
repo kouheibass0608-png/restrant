@@ -12,6 +12,14 @@ class ConfigError(Exception):
     pass
 
 
+# 空き状況の取得方式
+#   timetable: 旧UIの予約ページ (/shops/{slug}/reserve) の available/timetable
+#   booking:   新しい予約アプリ (/{slug}/reserve) の production-booking.tablecheck.com API
+API_MODES = ("timetable", "booking")
+# booking 方式は1日ごとにリクエストするため、監視日は dates で明示し、この日数までにする
+MAX_BOOKING_DATES = 14
+
+
 @dataclass
 class NtfyConfig:
     server: str = "https://ntfy.sh"
@@ -34,11 +42,15 @@ class Config:
     failure_warning_threshold: int = 12
     ntfy: NtfyConfig = field(default_factory=NtfyConfig)
     api_base_url: str = "https://production.tablecheck.com/v2"
+    api_mode: str = "timetable"
+    booking_api_base_url: str = "https://production-booking.tablecheck.com/v2"
     request_timeout: float = 30.0
     request_interval: float = 1.0
 
     @property
     def reserve_page_url(self) -> str:
+        if self.api_mode == "booking":
+            return f"https://www.tablecheck.com/{self.locale}/{self.shop_slug}/reserve"
         return f"https://www.tablecheck.com/{self.locale}/shops/{self.shop_slug}/reserve"
 
 
@@ -75,6 +87,10 @@ def load_config(path: str | Path = "config.toml") -> Config:
             token=ntfy.get("token", ""),
         ),
         api_base_url=api.get("base_url", "https://production.tablecheck.com/v2"),
+        api_mode=str(api.get("mode", "timetable")),
+        booking_api_base_url=api.get(
+            "booking_base_url", "https://production-booking.tablecheck.com/v2"
+        ),
         request_timeout=float(api.get("request_timeout", 30)),
         request_interval=float(api.get("request_interval", 1.0)),
     )
@@ -86,6 +102,13 @@ def load_config(path: str | Path = "config.toml") -> Config:
 
     for r in cfg.time_ranges:
         _parse_range(r)  # 形式チェック (不正なら ConfigError)
+
+    if cfg.api_mode not in API_MODES:
+        raise ConfigError(f"api.mode は {' / '.join(API_MODES)} のいずれかです: {cfg.api_mode!r}")
+    if cfg.api_mode == "booking" and not 1 <= len(cfg.dates) <= MAX_BOOKING_DATES:
+        raise ConfigError(
+            f"api.mode = \"booking\" では、監視する日付を dates で1〜{MAX_BOOKING_DATES}日指定してください"
+        )
 
     return cfg
 

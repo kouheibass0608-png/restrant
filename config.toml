@@ -16,7 +16,7 @@ locale = "ja"
 #    タイムテーブルAPIは予約できない人数でも「空き」を返すことがあり、
 #    その通知はすべて予約できない偽の空きになる (ロブションで 2026-08 に実機確認済み)。
 num_people = [2]
-days_ahead = 60       # dates が空のとき、今日から何日先まで監視するか
+days_ahead = 60       # dates が空のとき、今日から何日先まで監視するか (api.mode = "timetable" のみ)
 # 監視する時間帯。空リスト = 全時間帯 (ランチ・ディナーとも)。
 # 例: ディナーのみにする場合 → time_ranges = ["17:00-22:00"]
 time_ranges = []
@@ -37,6 +37,12 @@ topic = ""
 token = ""    # 認証付き ntfy サーバーを使う場合のみ (環境変数 NTFY_TOKEN でも可)
 
 [api]
+# ユカワタンは TableCheck の新しい予約アプリに移行済みで、ロブションで使っていた
+# 旧UIの available/timetable は {"status": "disabled"} を返す (2026-12 確認)。
+# "booking" = 新しい予約アプリと同じ空席API (production-booking.tablecheck.com) を使う。
+# この方式では dates で監視日を1〜14日指定する必要がある。
+mode = "booking"
 base_url = "https://production.tablecheck.com/v2"
+booking_base_url = "https://production-booking.tablecheck.com/v2"
 request_timeout = 30      # 秒
 request_interval = 1.0    # 連続リクエスト間の待機秒数 (サーバーへの配慮)
