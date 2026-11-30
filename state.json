@@ -1,0 +1,8 @@
+{
+ "availability": {
+  "2": {}
+ },
+ "consecutive_failures": 0,
+ "failure_notified": false,
+ "last_checked_at": "2026-12-01T08:30:46.877513+09:00"
+}
