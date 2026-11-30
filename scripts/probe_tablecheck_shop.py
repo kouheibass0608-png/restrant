@@ -313,6 +313,29 @@ def main() -> None:
         body = {"shop_id": slug, "start_at": at, **pax, "use_experience_page": False, "voucher_ids": []}
         show_api(f"chain {at}", url, body, *request(url, body=body, headers=headers)[:2])
 
+    # 空きがある日の応答形式と、12月の他の日も満席なのかを確認する
+    url = f"{BOOKING_API}/booking/availability_v5/dates"
+    jan = far.replace(day=10)
+    body = {
+        **common,
+        "start_at": dt.datetime.combine(jan, dt.time(0, 0), tzinfo=JST).isoformat(),
+        "service_category_ids": [],
+        "start_date": jan.isoformat(),
+        "end_date": (jan + dt.timedelta(days=10)).isoformat(),
+    }
+    show_api(f"dates 参考: {jan}から10日間", url, body, *request(url, body=body, headers=headers)[:2])
+    url = f"{BOOKING_API}/booking/availability_v5/grid"
+    for d_s, hhmm in (
+        (today + dt.timedelta(days=8), "18:00"),
+        (today + dt.timedelta(days=15), "18:00"),
+        (far, "12:00"),
+        (far, "21:00"),
+    ):
+        h, mi = map(int, hhmm.split(":"))
+        at = dt.datetime.combine(d_s, dt.time(h, mi), tzinfo=JST).isoformat()
+        body = {**common, "start_at": at, "service_category_ids": []}
+        show_api(f"grid {at}", url, body, *request(url, body=body, headers=headers)[:2])
+
     url = f"{BOOKING_API}/booking/menu_items"
     body = {
         "shop_id": slug,
