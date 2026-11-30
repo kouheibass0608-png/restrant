@@ -192,19 +192,6 @@ def main() -> None:
         m = re.search(rf'"{key}":\s*("[^"]*"|[^,}}\]]+)', page)
         print(f"  {key}: {m.group(1) if m else '(なし)'}")
 
-    print("\n=== サービスカテゴリ (席・時間帯の区分) ===")
-    categories: list[tuple[str, str]] = []
-    for value in find_json_values(page, "service_categories"):
-        if not isinstance(value, list):
-            continue
-        for item in value:
-            if isinstance(item, dict) and item.get("id") and (str(item["id"]), ja_name(item)) not in categories:
-                categories.append((str(item["id"]), ja_name(item)))
-                keys = {k: item[k] for k in item if k not in ("name_translations", "description_translations")}
-                print(f"  {item['id']} {ja_name(item)!r}: {squash(json.dumps(keys, ensure_ascii=False), 500)}")
-    if not categories:
-        print("  (見つかりません)")
-
     # ------------------------------------------------------------------ 空き状況API
     headers = {
         "Accept": "application/json, text/plain, */*",
@@ -223,6 +210,41 @@ def main() -> None:
         "use_experience_page": False,
     }
 
+    print("\n=== 店舗設定API (booking_pages) ===")
+    url = f"{BOOKING_API}/booking/booking_pages?shop_slug={slug}&locale=ja"
+    st_bp, text, _ = request(url, headers=headers)
+    print(f"GET {url}\nHTTP {st_bp}")
+    categories: list[tuple[str, str]] = []
+    try:
+        settings = json.loads(text)
+    except json.JSONDecodeError:
+        settings = None
+        print(squash(text, 600))
+    if isinstance(settings, dict):
+        print(f"トップレベルのキー: {list(settings)[:30]}")
+        for k, v in settings.items():
+            if isinstance(v, dict):
+                print(f"  {k}: {list(v)[:80]}")
+        for key in ("service_categories", "booking_services"):
+            for value in find_json_values(text, key):
+                if not isinstance(value, list):
+                    continue
+                print(f"\n  [{key}] {len(value)}件")
+                for item in value:
+                    if not isinstance(item, dict):
+                        continue
+                    brief = {
+                        k: item[k]
+                        for k in item
+                        if not k.endswith("_translations") and k not in ("cancel_fee_rules", "enquetes")
+                    }
+                    print(f"    {item.get('id')} {ja_name(item)!r}: {squash(json.dumps(brief, ensure_ascii=False), 700)}")
+                    if key == "service_categories" and item.get("id"):
+                        pair = (str(item["id"]), ja_name(item))
+                        if pair not in categories:
+                            categories.append(pair)
+    print(f"\nサービスカテゴリ: {categories or '(なし)'}")
+
     print(f"\n=== 予約アプリの空き状況API ({target}・2名) ===")
     url = f"{BOOKING_API}/booking/availability_v5/dates"
     body = {**common, "service_category_ids": [], "start_date": target, "end_date": target}
@@ -230,6 +252,16 @@ def main() -> None:
     for cid, name in categories[:4]:
         body = {**common, "service_category_ids": [cid], "start_date": target, "end_date": target}
         show_api(f"dates (カテゴリ {name})", url, body, *request(url, body=body, headers=headers)[:2])
+    near_start = today + dt.timedelta(days=2)
+    near_end = today + dt.timedelta(days=8)
+    near_common = {
+        **common,
+        "start_at": dt.datetime.combine(near_start, dt.time(0, 0), tzinfo=JST).isoformat(),
+        "start_date": near_start.isoformat(),
+        "end_date": near_end.isoformat(),
+    }
+    body = {**near_common, "service_category_ids": [c for c, _ in categories[:4]]}
+    show_api(f"dates 参考: {near_start}〜{near_end} (全カテゴリ)", url, body, *request(url, body=body, headers=headers)[:2])
 
     url = f"{BOOKING_API}/booking/availability_v5/grid"
     for hhmm in ("12:00", "18:00"):
@@ -237,6 +269,20 @@ def main() -> None:
         at = dt.datetime.combine(target_d, dt.time(h, mi), tzinfo=JST).isoformat()
         body = {**common, "start_at": at, "service_category_ids": [c for c, _ in categories[:4]]}
         show_api(f"grid {hhmm} (全カテゴリ)", url, body, *request(url, body=body, headers=headers)[:2])
+
+    url = f"{BOOKING_API}/booking/meals_v2"
+    for cid, name in [("", "指定なし")] + categories[:3]:
+        body = {
+            "shop_id": slug,
+            "date": target,
+            "bookable_menu_item_ids": [],
+            "bookable_menu_list_ids": [],
+            "voucher_ids": [],
+            "menu_item_ids": [],
+            **pax,
+            **({"service_category_id": cid} if cid else {}),
+        }
+        show_api(f"meals_v2 (カテゴリ {name})", url, body, *request(url, body=body, headers=headers)[:2])
 
     url = f"{BOOKING_API}/booking/calendar"
     month_start = target_d.replace(day=1)
