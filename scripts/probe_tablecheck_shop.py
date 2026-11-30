@@ -122,6 +122,18 @@ def analyze_booking_js(name: str, js: str) -> None:
         print(f"  {p}")
     hosts = sorted(set(re.findall(r"https?://[\w.\-]*tablecheck[\w.\-]*", js)))
     print(f"[{name}] tablecheck のホスト: {hosts}")
+
+    # APIクライアントの定義: name:e({},"POST","/booking/...",(function(e){...}))
+    defs = list(re.finditer(r'(\w+):\w+\(\{[^{}]{0,80}\},"(GET|POST|PUT|PATCH|DELETE)","([^"]+)"', js))
+    print(f"\n[{name}] APIクライアントの定義 {len(defs)}件:")
+    for m in defs:
+        print(f"  {m.group(1)}: {m.group(2)} {m.group(3)}")
+    for m in defs:
+        if re.search(r"(?i)availab|calendar|csrf", m.group(3)):
+            print(f"\n  ▼ {m.group(1)} {m.group(2)} {m.group(3)}")
+            print(f"    {squash(js[m.start():m.end() + 1800], 1900)}")
+    context_dump(f"{name}: base URL", js, r"production-booking\.tablecheck\.com/v2", width=700, limit=3)
+    context_dump(f"{name}: csrf", js, r"(?i)csrf", width=400, limit=6)
     context_dump(f"{name}: availab", js, r"(?i)availab[a-z_]*[\"'`/?]", width=300, limit=12)
     context_dump(f"{name}: slot", js, r"(?i)[\"'`/][a-z_]*time_?slots?[\"'`/?]", width=300, limit=8)
     context_dump(f"{name}: calendar", js, r"(?i)[\"'`/]calendar[a-z_]*[\"'`/?]", width=300, limit=6)
@@ -191,7 +203,8 @@ def main() -> None:
         "https:" + s if s.startswith("//") else s
         for s in re.findall(r'<script[^>]+src="([^"]+)"', html)
     ]
-    booking_srcs = [s for s in srcs if s.startswith(BOOKING_JS)]
+    # APIクライアントは client.*.js にまとまっている (ページ別の chunk は画面部品のみ)
+    booking_srcs = [s for s in srcs if s.startswith(BOOKING_JS + "client.")]
     print(f"\n=== 予約アプリのscript ({len(booking_srcs)}件) ===")
     loaded: set[str] = set()
     client_js = ""
