@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """TableCheck の店舗ごとの予約ページの作りを調べる (読み取り専用・GETのみ)。
 
-タイムテーブルAPI (available/timetable) が {"status": "disabled"} を返す店舗
-(例: ブレストンコート ユカワタン) について、予約ページが代わりに
-どのAPI・パラメータで空き枠を取得しているかを特定するための調査用。
+ロブション/ロオジエの予約ページ (旧UI: /shops/{slug}/reserve) が使う
+available/timetable は、新しい予約アプリ (booking-cdn.tablecheck.com の React アプリ、
+URLは /{locale}/{slug}/reserve/...) に移行した店舗では {"status": "disabled"} を返す。
+このスクリプトは、予約アプリのJSから空き状況の取得に使うAPIを探すための調査用。
 
 使い方:
     python scripts/probe_tablecheck_shop.py <shop_slug> [YYYY-MM-DD]
@@ -29,7 +30,9 @@ UA = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 WAIT_SECONDS = 1.0  # リクエスト間の待機 (サーバーへの配慮)
-MAX_PRINT = 1500
+BOOKING_JS = "https://booking-cdn.tablecheck.com/production/static/booking/js/"
+# 予約アプリのJSから探すキーワード
+API_HINT = re.compile(r"(?i)avail|slot|timetable|calendar|search|vacan|time_?table")
 
 _last_request = 0.0
 
@@ -70,18 +73,17 @@ def fetch(url: str, accept: str = "application/json", xhr: bool = True) -> tuple
         return -1, f"<{type(e).__name__}: {e}>", url
 
 
-def squash(text: str, limit: int = MAX_PRINT) -> str:
+def squash(text: str, limit: int = 1500) -> str:
     text = re.sub(r"\s+", " ", text).strip()
     return text if len(text) <= limit else text[:limit] + " …(truncated)"
 
 
-def show(label: str, url: str, status: int, body: str) -> None:
+def show(label: str, url: str, status: int, body: str, limit: int = 1500) -> None:
     print(f"\n--- {label} ---\nGET {url}\nHTTP {status}")
     body = body.strip()
     if body[:1] in "{[":
         try:
-            pretty = json.dumps(json.loads(body), ensure_ascii=False)
-            print(squash(pretty))
+            print(squash(json.dumps(json.loads(body), ensure_ascii=False), limit))
             return
         except json.JSONDecodeError:
             pass
@@ -91,8 +93,12 @@ def show(label: str, url: str, status: int, body: str) -> None:
 def context_dump(label: str, text: str, pattern: str, width: int = 250, limit: int = 8) -> None:
     print(f"\n--- 文脈: {label} ---")
     hits = 0
+    last_end = -1
     for m in re.finditer(pattern, text):
+        if m.start() < last_end:  # 直前の表示範囲と重なるものは飛ばす
+            continue
         start, end = max(0, m.start() - width), min(len(text), m.end() + width)
+        last_end = end
         print(f"  [{hits}] …{squash(text[start:end], width * 2 + 200)}…")
         hits += 1
         if hits >= limit:
@@ -102,8 +108,25 @@ def context_dump(label: str, text: str, pattern: str, width: int = 250, limit: i
         print("  (なし)")
 
 
-def clean(html_text: str) -> str:
-    return squash(re.sub(r"<[^>]+>", "", html_text), 80)
+def analyze_booking_js(name: str, js: str) -> None:
+    """予約アプリのJSから、API呼び出しらしき文字列と文脈を表示する。"""
+    paths = sorted(
+        {
+            p
+            for p in re.findall(r"[\"'`]((?:https?://[\w.\-]+)?/[\w\-./:${}?=&]*)[\"'`]", js)
+            if API_HINT.search(p) or "/api" in p or "/v1" in p or "/v2" in p or "/v3" in p
+        }
+    )
+    print(f"\n[{name}] API らしきパス {len(paths)}件:")
+    for p in paths[:150]:
+        print(f"  {p}")
+    hosts = sorted(set(re.findall(r"https?://[\w.\-]*tablecheck[\w.\-]*", js)))
+    print(f"[{name}] tablecheck のホスト: {hosts}")
+    context_dump(f"{name}: availab", js, r"(?i)availab[a-z_]*[\"'`/?]", width=300, limit=12)
+    context_dump(f"{name}: slot", js, r"(?i)[\"'`/][a-z_]*time_?slots?[\"'`/?]", width=300, limit=8)
+    context_dump(f"{name}: calendar", js, r"(?i)[\"'`/]calendar[a-z_]*[\"'`/?]", width=300, limit=6)
+    context_dump(f"{name}: /api/", js, r"[\"'`][^\"'`]{0,40}/api/", width=250, limit=12)
+    context_dump(f"{name}: graphql", js, r"(?i)graphql", width=250, limit=4)
 
 
 def main() -> None:
@@ -113,136 +136,94 @@ def main() -> None:
     slug = sys.argv[1]
     today = dt.datetime.now(JST).date()
     target = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else (today + dt.timedelta(days=14)).isoformat()
-    near = (today + dt.timedelta(days=7)).isoformat()
-    base = f"https://www.tablecheck.com/ja/shops/{slug}"
 
     # ------------------------------------------------------------------ 予約ページ
-    page_url = f"{base}/reserve"
+    page_url = f"https://www.tablecheck.com/ja/shops/{slug}/reserve"
     st, html, final_url = fetch(page_url, accept="text/html", xhr=False)
     print(f"=== 予約ページ === HTTP {st} ({len(html)} bytes)\nGET {page_url}\n最終URL: {final_url}")
-    title = re.search(r"<title>(.*?)</title>", html, re.S)
-    print(f"title: {clean(title.group(1)) if title else '(なし)'}")
+    is_booking_app = "booking-cdn.tablecheck.com" in html
+    print(f"予約アプリ(新UI): {is_booking_app}")
 
-    for m in re.finditer(r"<form[^>]*>", html):
-        print(f"form: {squash(m.group(0), 400)}")
+    # 旧UIの timetable (ロブション方式) が使えるか
+    params = {
+        "reservation[start_date]": target,
+        "reservation[num_people_adult]": 2,
+        "reservation[num_people_child]": 0,
+    }
+    url = f"https://www.tablecheck.com/ja/shops/{slug}/available/timetable?{urllib.parse.urlencode(params)}"
+    show("旧UIのタイムテーブルAPI", url, *fetch(url)[:2])
 
-    print("\n=== reservation[...] のフォーム項目 ===")
-    for name in sorted(set(re.findall(r'name="(reservation\[[^"]+)"', html))):
-        print(f"  {name}")
-
-    selects: dict[str, list[tuple[str, str]]] = {}
-    print("\n=== セレクトボックスの選択肢 ===")
-    for m in re.finditer(r'<select[^>]*name="([^"]+)"[^>]*>(.*?)</select>', html, re.S):
-        opts = re.findall(r'<option[^>]*value="([^"]*)"[^>]*>(.*?)</option>', m.group(2), re.S)
-        selects[m.group(1)] = [(v, clean(t)) for v, t in opts]
-        print(f"  {m.group(1)}: {selects[m.group(1)][:40]}")
-
-    print("\n=== 気になる data-* 属性 ===")
-    seen = set()
-    for m in re.finditer(
-        r'data-[a-z0-9_-]*(?:timetable|course|menu|service|categor|avail|disable|online|time|date)'
-        r'[a-z0-9_-]*="[^"]{0,300}"',
-        html,
-        re.I,
+    # 店舗設定 (HTMLに埋め込まれたJSON) のうち、予約枠の表示に関わりそうな値
+    print("\n=== 店舗設定 (HTML埋め込み) ===")
+    for key in (
+        "show_timetable",
+        "show_availability",
+        "calendar_availability_mode",
+        "min_num_people",
+        "max_num_people",
+        "time_interval",
+        "max_advance_days",
+        "max_advance_booking",
+        "min_advance",
+        "max_advance",
+        "require_menu",
+        "input_service_category",
+        "show_service_categories",
+        "enable_waitlist",
+        "waitlist",
     ):
-        if m.group(0) not in seen:
-            seen.add(m.group(0))
-            print(f"  {squash(m.group(0), 300)}")
-            if len(seen) >= 40:
-                break
+        for m in list(re.finditer(rf'"({re.escape(key)}[a-z_]*)":\s*("[^"]*"|[^,}}\]]+)', html))[:3]:
+            print(f"  {m.group(1)}: {m.group(2)}")
 
-    print("\n=== インラインscript (キーワードを含むもの) ===")
+    print("\n=== インラインscript の window.* ===")
+    for m in re.finditer(r"window\.([A-Za-z_$][\w$]*)\s*=", html):
+        print(f"  window.{m.group(1)}")
     inline = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S)
     for i, s in enumerate(inline):
-        if re.search(r"timetable|course|menu|service_categor|avail|disabled|setting|shop", s, re.I):
-            print(f"  inline[{i}] ({len(s)} bytes): {squash(s, 2500)}")
-
-    context_dump("HTML: timetable", html, r"(?i)timetable")
-    context_dump("HTML: course", html, r"(?i)course", limit=6)
-    context_dump("HTML: menu_item", html, r"menu_item", limit=6)
-    context_dump("HTML: service_categor", html, r"service_categor", limit=6)
-    context_dump("HTML: 電話/受付/クリスマス", html, r"お電話|電話|受付|クリスマス|Christmas", limit=10)
-
-    # ------------------------------------------------------------------ JSバンドル
-    print("\n=== script src ===")
-    srcs = re.findall(r'<script[^>]+src="([^"]+)"', html)
-    for s in srcs:
-        print(f"  {s}")
-    endpoints: set[str] = set()
-    for src in srcs:
-        if src.startswith("//"):
-            src = "https:" + src
-        elif src.startswith("/"):
-            src = "https://www.tablecheck.com" + src
-        if "tablecheck" not in src or not re.search(r"\.js(\?|$)", src):
+        if "initialI18nStore" in s:
             continue
+        print(f"  inline[{i}] ({len(s)} bytes): {squash(s, 3000)}")
+    context_dump("HTML: show_timetable 周辺 (店舗設定)", html, r'"show_timetable"', width=1200, limit=1)
+    context_dump("HTML: api/host 設定らしき値", html, r'(?i)"[a-z_]*(?:api|host|endpoint)[a-z_]*"\s*:\s*"[^"]+"', width=120, limit=15)
+
+    # ------------------------------------------------------------------ 予約アプリのJS
+    srcs = [
+        "https:" + s if s.startswith("//") else s
+        for s in re.findall(r'<script[^>]+src="([^"]+)"', html)
+    ]
+    booking_srcs = [s for s in srcs if s.startswith(BOOKING_JS)]
+    print(f"\n=== 予約アプリのscript ({len(booking_srcs)}件) ===")
+    loaded: set[str] = set()
+    client_js = ""
+    for src in booking_srcs:
         st_js, js, _ = fetch(src, accept="*/*", xhr=False)
-        print(f"\n=== bundle {src} -> HTTP {st_js} ({len(js)} bytes) ===")
+        loaded.add(src)
+        name = src.rsplit("/", 1)[-1]
+        print(f"\n=== {name} -> HTTP {st_js} ({len(js)} bytes) ===")
         if st_js != 200:
             continue
-        found = set(re.findall(r"available/[a-z_]+", js))
-        endpoints |= found
-        print(f"  available/* の文字列: {sorted(found)}")
-        if found or "timetable" in js:
-            context_dump("available/timetable", js, r"available/timetable", width=700, limit=3)
-            context_dump("'disabled'", js, r"['\"]disabled['\"]", width=350, limit=6)
-            context_dump("'/available'", js, r"['\"`]/available['\"`]", width=500, limit=3)
-            for ep in sorted(found - {"available/timetable"})[:6]:
-                context_dump(ep, js, re.escape(ep), width=450, limit=2)
+        if name.startswith("client."):
+            client_js = js
+        analyze_booking_js(name, js)
 
-    # ------------------------------------------------------------------ API候補
-    def q(params: dict) -> str:
-        return urllib.parse.urlencode(params, doseq=True)
-
-    def tt(date_s: str, **extra: object) -> str:
-        params = {
-            "reservation[start_date]": date_s,
-            "reservation[num_people_adult]": 2,
-            "reservation[num_people_child]": 0,
-        }
-        params.update(extra)
-        return f"{base}/available/timetable?{q(params)}"
-
-    print("\n=== タイムテーブルAPI (ロブションで使っていた形式) ===")
-    for d in (target, near):
-        url = tt(d)
-        show(f"timetable {d}", url, *fetch(url)[:2])
-
-    # 予約ページのセレクト項目 (人数・日時以外) を付けると有効になるかを試す
-    tries = 0
-    for name, opts in selects.items():
-        if not name.startswith("reservation[") or re.search(r"num_people|start_|date", name):
-            continue
-        for value, label in [(v, t) for v, t in opts if v][:3]:
-            url = tt(target, **{name: value})
-            show(f"timetable + {name}={value} ({label})", url, *fetch(url)[:2])
-            tries += 1
-            if tries >= 9:
-                break
-        if tries >= 9:
-            break
-
-    print(f"\n=== 時刻指定の空き確認 (/available) {target} ===")
-    d = dt.date.fromisoformat(target)
-    for hhmm in ("11:30", "12:00", "17:30", "18:00", "18:30", "19:00"):
-        h, m = map(int, hhmm.split(":"))
-        epoch = int(dt.datetime.combine(d, dt.time(h, m), tzinfo=JST).timestamp())
-        url = f"{base}/available?{q({'start_at_epoch': epoch, 'num_people_adult': 2})}"
-        show(f"/available {target} {hhmm}", url, *fetch(url)[:2])
-    epoch = int(dt.datetime.combine(d, dt.time(18, 0), tzinfo=JST).timestamp())
-    url = f"{base}/available?{q({'reservation[start_at_epoch]': epoch, 'reservation[num_people_adult]': 2, 'reservation[num_people_child]': 0})}"
-    show(f"/available reservation[...] 形式 {target} 18:00", url, *fetch(url)[:2])
-
-    print("\n=== バンドルで見つかった available/* を日付+人数で試す ===")
-    for ep in sorted(endpoints - {"available/timetable"})[:8]:
-        url = f"{base}/{ep}?" + q(
-            {
-                "reservation[start_date]": target,
-                "reservation[num_people_adult]": 2,
-                "reservation[num_people_child]": 0,
-            }
-        )
-        show(ep, url, *fetch(url)[:2])
+    # client.js の chunk 対応表から、予約・空き状況まわりのページの chunk も読む
+    if client_js:
+        chunk_map = dict(re.findall(r'"((?:Pages|Components|Features)[\w\-]*)":"([0-9a-f]{6,})"', client_js))
+        print(f"\n=== chunk 対応表 ({len(chunk_map)}件) ===")
+        print("  " + ", ".join(sorted(chunk_map)))
+        wanted = [
+            n
+            for n in sorted(chunk_map)
+            if re.search(r"(?i)reserv|avail|landing|time|date|calendar|search|booking|slot|shop", n)
+        ]
+        for n in wanted[:12]:
+            src = f"{BOOKING_JS}{n}.{chunk_map[n]}.chunk.js"
+            if src in loaded:
+                continue
+            st_js, js, _ = fetch(src, accept="*/*", xhr=False)
+            print(f"\n=== {n} -> HTTP {st_js} ({len(js)} bytes) ===")
+            if st_js == 200:
+                analyze_booking_js(n, js)
 
     print("\nprobe done")
 
