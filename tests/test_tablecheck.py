@@ -8,9 +8,40 @@ from tablecheck_watcher.tablecheck import (
     TableCheckClient,
     TableCheckError,
     TableCheckRateLimitError,
+    parse_booking_grid_response,
+    parse_booking_meals_response,
+    parse_timetable_grid,
     parse_timetable_response,
     seconds_to_hhmm,
 )
+
+# 新しい予約アプリの availability_v5/grid の応答 (2026-12 実測の形式)。t は UTC。
+BOOKING_GRID = {
+    "availability_grid": {
+        "code": "success",
+        "data": [
+            {"t": "2026-12-25T08:30:00Z", "a": True},
+            {"t": "2026-12-25T09:30:00Z", "a": True},
+            {"t": "2026-12-25T10:00:00Z", "a": False},
+            {"t": "2026-12-25T15:30:00Z", "a": True},  # JST では 12/26 00:30
+        ],
+        "service_categories": [],
+        "experiences": [],
+    }
+}
+BOOKING_GRID_EMPTY = {
+    "availability_grid": {"code": "success", "data": [], "service_categories": [], "experiences": []}
+}
+BOOKING_MEALS = {
+    "meals": {
+        "dinner": [
+            {"t": "2026-12-25T08:30:00Z", "a": True, "rr": False},
+            {"t": "2026-12-25T09:00:00Z", "a": True, "rr": False},
+            {"t": "2026-12-25T09:30:00Z", "a": True, "rr": False},
+            {"t": "2026-12-25T10:00:00Z", "a": True, "rr": False},
+        ]
+    }
+}
 
 SAMPLE = {
     "queried_date": "2026-08-12",
@@ -74,6 +105,102 @@ class ParseTimetableResponseTest(unittest.TestCase):
             parse_timetable_response({"foo": "bar"})
         with self.assertRaises(TableCheckError):
             parse_timetable_response({"queried_date": "2026-08-12", "data": {}})
+
+
+class ParseTimetableGridTest(unittest.TestCase):
+    def test_includes_full_slots(self):
+        grid = parse_timetable_grid(SAMPLE)
+        self.assertEqual(
+            grid["2026-08-12"], {"16:30": False, "18:00": True, "19:00": True}
+        )
+        self.assertEqual(grid["2026-08-13"], {"16:30": False})
+
+    def test_day_without_slots_is_empty(self):
+        data = {"queried_date": "2026-12-25", "data": {"slots": {"2026-12-25": {}}}}
+        self.assertEqual(parse_timetable_grid(data), {"2026-12-25": {}})
+
+    def test_fetch_grid_rejects_disabled_status(self):
+        client = TableCheckClient(Config())
+        with mock.patch.object(client, "_get_json", return_value={"status": "disabled"}):
+            with self.assertRaises(TableCheckError):
+                client.fetch_grid("2026-12-25", 2)
+
+
+class ParseBookingResponseTest(unittest.TestCase):
+    def test_grid_converts_utc_to_jst_and_keeps_only_open_slots_on_the_date(self):
+        self.assertEqual(
+            parse_booking_grid_response(BOOKING_GRID, "2026-12-25"), ["17:30", "18:30"]
+        )
+
+    def test_grid_empty_when_fully_booked(self):
+        self.assertEqual(parse_booking_grid_response(BOOKING_GRID_EMPTY, "2026-12-25"), [])
+
+    def test_grid_error_code_raises(self):
+        with self.assertRaises(TableCheckError):
+            parse_booking_grid_response(
+                {"availability_grid": {"code": "failure", "data": None}}, "2026-12-25"
+            )
+
+    def test_grid_unexpected_shape_raises(self):
+        for bad in ({"status": "disabled"}, {"availability_grid": {"code": "success"}}, []):
+            with self.subTest(bad=bad):
+                with self.assertRaises(TableCheckError):
+                    parse_booking_grid_response(bad, "2026-12-25")
+
+    def test_meals_lists_all_time_slots(self):
+        self.assertEqual(
+            parse_booking_meals_response(BOOKING_MEALS, "2026-12-25"),
+            ["17:30", "18:00", "18:30", "19:00"],
+        )
+
+    def test_meals_unexpected_shape_raises(self):
+        with self.assertRaises(TableCheckError):
+            parse_booking_meals_response({"foo": 1}, "2026-12-25")
+
+
+class BookingClientTest(unittest.TestCase):
+    def _client(self) -> TableCheckClient:
+        return TableCheckClient(
+            Config(
+                shop_slug="blestoncourt-yukawatan",
+                api_mode="booking",
+                dates=["2026-12-25"],
+                request_interval=0,
+            )
+        )
+
+    def test_fetch_availability_queries_lunch_and_dinner_anchors(self):
+        client = self._client()
+        with mock.patch.object(
+            client, "_post_json", side_effect=[BOOKING_GRID_EMPTY, BOOKING_GRID]
+        ) as post:
+            result = client.fetch_availability(["2026-12-25"], 2)
+        self.assertEqual(result, {"2026-12-25": ["17:30", "18:30"]})
+        urls = [c.args[0] for c in post.call_args_list]
+        bodies = [c.args[1] for c in post.call_args_list]
+        self.assertTrue(all(u.endswith("/booking/availability_v5/grid") for u in urls))
+        self.assertEqual(
+            [b["start_at"] for b in bodies],
+            ["2026-12-25T12:00:00+09:00", "2026-12-25T18:00:00+09:00"],
+        )
+        self.assertEqual(bodies[0]["shop_id"], "blestoncourt-yukawatan")
+        self.assertEqual(bodies[0]["pax_adult"], 2)
+
+    def test_fully_booked_day_is_omitted(self):
+        client = self._client()
+        with mock.patch.object(client, "_post_json", return_value=BOOKING_GRID_EMPTY):
+            self.assertEqual(client.fetch_availability(["2026-12-25"], 2), {})
+
+    def test_fetch_grid_marks_full_slots(self):
+        client = self._client()
+        with mock.patch.object(
+            client, "_post_json", side_effect=[BOOKING_GRID_EMPTY, BOOKING_GRID, BOOKING_MEALS]
+        ):
+            grid = client.fetch_grid("2026-12-25", 2)
+        self.assertEqual(
+            grid,
+            {"2026-12-25": {"17:30": True, "18:00": False, "18:30": True, "19:00": False}},
+        )
 
 
 class FetchAvailabilityTest(unittest.TestCase):

@@ -13,6 +13,7 @@ from tablecheck_watcher.watcher import (
     build_vacancy_message,
     filter_availability,
     format_date_ja,
+    format_grid_line,
     heartbeat_due,
     in_time_ranges,
     reserve_url,
@@ -99,6 +100,14 @@ class FormattingTest(unittest.TestCase):
             "?num_people=2&start_date=2026-08-15&start_time=66600",
         )
 
+    def test_reserve_url_for_booking_app_shop(self):
+        cfg = Config(shop_slug="blestoncourt-yukawatan", locale="ja", api_mode="booking")
+        self.assertEqual(
+            reserve_url(cfg, 2, "2026-12-25", "18:00"),
+            "https://www.tablecheck.com/ja/blestoncourt-yukawatan/reserve"
+            "?num_people=2&start_date=2026-12-25",
+        )
+
     def test_build_vacancy_message_single_size(self):
         cfg = Config(shop_slug="joelrobuchon", shop_name="テスト店", party_sizes=[2])
         title, msg, click = build_vacancy_message(
@@ -179,6 +188,35 @@ class RateLimitTest(unittest.TestCase):
             state = load_state(state_path)
             self.assertIsNotNone(state)
             self.assertEqual(state.consecutive_failures, 1)
+
+
+class SlotGridTest(unittest.TestCase):
+    def test_format_grid_line_marks_open_and_full(self):
+        line = format_grid_line("2026-12-25", {"12:00": False, "18:00": True})
+        self.assertEqual(line, "12/25(金): 12:00× 18:00○")
+
+    def test_format_grid_line_warns_when_no_web_slots(self):
+        self.assertIn("Web予約の枠がありません", format_grid_line("2026-12-25", {}))
+
+    def test_print_slot_grid_fetches_once_per_week_and_size(self):
+        cfg = Config(dates=["2026-12-25", "2026-12-26"], party_sizes=[2], request_interval=0)
+        client = mock.Mock()
+        client.fetch_grid.return_value = {
+            "2026-12-25": {"18:00": False},
+            "2026-12-26": {"18:00": True},
+        }
+        with mock.patch("builtins.print") as printed:
+            watcher.print_slot_grid(client, cfg, ["2026-12-25", "2026-12-26"])
+        client.fetch_grid.assert_called_once_with("2026-12-25", 2)
+        output = "\n".join(str(c.args[0]) for c in printed.call_args_list)
+        self.assertIn("2名 12/25(金): 18:00×", output)
+        self.assertIn("2名 12/26(土): 18:00○", output)
+
+    def test_print_slot_grid_skips_wide_ranges(self):
+        cfg = Config(dates=[], request_interval=0)
+        client = mock.Mock()
+        watcher.print_slot_grid(client, cfg, ["2026-12-25"])
+        client.fetch_grid.assert_not_called()
 
 
 if __name__ == "__main__":

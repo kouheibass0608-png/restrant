@@ -2,15 +2,20 @@
 
 > **銀山温泉（2026年12月13日）**：別途、銀山温泉5施設の空室監視は稼働中です。GitHubのscheduleの実行遅延を改善するため、[5〜10分ごとに外部起動する手順](GINZAN_EXTERNAL_SCHEDULER.md)を用意しています（外部の利用者設定が必要）。
 
-> **監視停止中 (2026-08-16)**: 目的の日程を予約できたため、ロブション・ロオジエともに
-> 定期チェックと通知を停止しています。コード・設定・取得履歴は再開できるよう保持しています。
+> **監視中 (2026-12-01〜)**: `check.yml` の監視対象をロブションから
+> [ブレストンコート ユカワタン](https://www.tablecheck.com/ja/shops/blestoncourt-yukawatan/reserve)
+> に切り替えました。**2026/12/25・2名**（ランチ・ディナーとも）のキャンセル待ちです。
 
-[ガストロノミー "ジョエル・ロブション"](https://www.tablecheck.com/ja/shops/joelrobuchon/reserve)
+> **監視停止中 (2026-08-16)**: ロブション・ロオジエは目的の日程を予約できたため停止しています。
+> ロオジエの設定・取得履歴は保持、ロブションの設定は git の履歴 (2026-08-16 以前の `config.toml`) から復元できます。
+
+[ブレストンコート ユカワタン](https://www.tablecheck.com/ja/shops/blestoncourt-yukawatan/reserve)
+（以前は[ガストロノミー "ジョエル・ロブション"](https://www.tablecheck.com/ja/shops/joelrobuchon/reserve)）
 と[ロオジエ](https://www.tablecheck.com/ja/shops/shiseido-losier/reserve)の
 TableCheck 予約枠を定期的にチェックし、
 **空席が出たらスマホにプッシュ通知**を送るツールです。
 
-- チェックは **GitHub Actions** が自動実行 (ロブション5分、ロオジエ15分・PC不要)
+- チェックは **GitHub Actions** が自動実行 (ユカワタン5分、ロオジエ15分・PC不要)
 - 通知は **[ntfy](https://ntfy.sh/)** で受信 (無料・アカウント登録不要)
 - 通知をタップするとそのまま TableCheck の予約ページが開きます
 
@@ -18,13 +23,16 @@ TableCheck 予約枠を定期的にチェックし、
 
 ```
 GitHub Actions
-  ├─ check-robuchon (ジョブ内で5分ごと)
+  ├─ check-yukawatan (ジョブ内で5分ごと)
   └─ check-losier   (ジョブ内で15分ごと)
        └─ tablecheck_watcher
-       ├─ TableCheck の予約ページが使う内部API
-       │    GET /ja/shops/{店舗slug}/available/timetable
-       │  を週単位でページングし、店舗ごとの監視期間の空き枠を取得
+       ├─ TableCheck の予約ページが使う内部APIで空き枠を取得
        │  (監視する人数ごとに別々に問い合わせる)
+       │   ・旧UIの店舗 (ロオジエ等, api.mode = "timetable"):
+       │       GET /ja/shops/{店舗slug}/available/timetable を週単位でページング
+       │   ・新しい予約アプリの店舗 (ユカワタン, api.mode = "booking"):
+       │       POST production-booking.tablecheck.com/v2/booking/availability_v5/grid
+       │       を監視日ごとに 12:00・18:00 起点で問い合わせ (前後約3時間の空き枠が返る)
        ├─ 店舗別の状態ファイルと比較して「新たに空いた枠」を検出
        └─ 新たな空きがあれば ntfy にプッシュ通知
             (状態ファイルはリポジトリにコミットして次回に引き継ぐ)
@@ -32,10 +40,28 @@ GitHub Actions
 
 - 通知が来るのは「前回チェック時になかった空きが出たとき」だけです (毎回は来ません)
 - 人数ごとに独立して判定します。例えば2名の空きが無いままでも、3名の空きが出れば通知します
-- ⚠️ **現在の2店舗は2〜4名のみ予約可能です。`num_people` に1を入れないでください** —
+- ⚠️ **ロブション・ロオジエは2〜4名のみ予約可能でした。予約ページの人数セレクタに無い人数 (1名など) を `num_people` に入れないでください** —
   タイムテーブルAPIは1名でも空きを返しますが、実際には予約できないため通知がすべて無駄になります
   (詳細は下記「1名を監視してはいけない理由」)
 - チェックの失敗が続いた場合 (サイト仕様変更など) は、一度だけ警告通知が届きます
+
+### 新しい予約アプリの店舗 (api.mode = "booking")
+
+TableCheck は店舗ごとに新しい予約アプリ (`https://www.tablecheck.com/ja/{店舗slug}/reserve`) へ
+移行しており、移行済みの店舗では旧UIの `available/timetable` が `{"status": "disabled"}` を返します
+(ユカワタンで 2026-12 に確認)。この場合は設定ファイルで
+
+```toml
+[search]
+dates = ["2026-12-25"]   # booking 方式では監視日を1〜14日で明示する
+
+[api]
+mode = "booking"
+```
+
+とすると、予約アプリが空席表示に使う API で空きを確認します。どれも予約ページの閲覧時に
+呼ばれる読み取り専用のAPIで、予約やカート (席の仮押さえ) は作りません。
+どちらの方式の店舗かは `probe-reservation-site` の `tablecheck-shop` で確認できます (下記)。
 
 ## セットアップ
 
@@ -67,12 +93,12 @@ GitHub Actions
 
 ### 4. 動作確認
 
-**Actions → check-robuchon / check-losier → Run workflow** から手動実行できます:
+**Actions → check-yukawatan / check-losier → Run workflow** から手動実行できます:
 
 | mode | 動作 |
 |---|---|
 | `test-notify` | テスト通知を送る (ntfy の設定確認) |
-| `dry-run` | 空き状況を取得してログに表示するだけ (通知しない) |
+| `dry-run` | 空き状況を取得してログに表示するだけ (通知しない)。`dates` 指定時は対象日の全枠を ○空き/×満席 で表示 |
 | `check` | 本番と同じ動作 (初回は「監視開始」通知が届きます) |
 
 まず `test-notify` でスマホに通知が届くことを確認してください。
@@ -81,9 +107,10 @@ GitHub Actions
 
 | 店舗 | ワークフロー | 間隔 | 設定 | 状態 |
 |---|---|---:|---|---|
-| ガストロノミー "ジョエル・ロブション" | `check.yml` | 5分 | `config.toml` | `state.json` |
+| ブレストンコート ユカワタン (旧: ロブション) | `check.yml` | 5分 | `config.toml` | `state.json` |
 | ロオジエ | `check-losier.yml` | 15分 | `config.losier.toml` | `state.losier.json` |
 
+ユカワタンは2名、ランチ・ディナー両方、`dates` に指定した 2026/12/25 だけを監視します。
 ロオジエは2名、ランチ・ディナー両方、当月から3か月先の月末までを監視します。
 `months_ahead_end = 3` は月が変わっても受付期間の月末を自動計算します。
 
@@ -161,10 +188,10 @@ Gmail の自動転送は初回に確認コードの入力を求められます�
 | `*/10 * * * *` | 平均 **約1時間**(最短26分・最長2時間18分) |
 
 そのため店舗ごとに独立したワークフローを毎時起動し、1回の実行の中でループします。
-ロブションは5分、3か月分を取得するロオジエは15分間隔です。
+ユカワタンは5分、3か月分を取得するロオジエは15分間隔です。
 
 ```
-check-robuchon → [チェック → 5分待機]
+check-yukawatan → [チェック → 5分待機]
 check-losier   → [2分ずらしてチェック → 15分待機]
 HTTP 429      → 該当ワークフローだけ30分休止
 ```
@@ -176,7 +203,7 @@ HTTP 429      → 該当ワークフローだけ30分休止
 
 | 変数 | 既定値 | 意味 |
 |---|---|---|
-| `CHECK_INTERVAL` | `300` / `900` | ロブション / ロオジエのチェック間隔(秒) |
+| `CHECK_INTERVAL` | `300` / `900` | ユカワタン / ロオジエのチェック間隔(秒) |
 | `RATE_LIMIT_BACKOFF` | `1800` | HTTP 429時の休止時間(秒) |
 | `LOOP_MINUTES` | `110` | 1回の実行がチェックを続ける時間(分) |
 
@@ -195,8 +222,8 @@ HTTP 429      → 該当ワークフローだけ30分休止
 - 店舗別の状態ファイルは空き状況が変化したときだけコミットされます。変化がない場合も
   週1回だけ更新し、リポジトリの活動を保ちます
   (public リポジトリは60日間活動がないと定期実行が自動停止されるため)。
-- TableCheck への問い合わせは、ロブションが約9リクエスト/5分、
-  ロオジエが約16リクエスト/15分です (合計目安 **約172リクエスト/時**)。
+- TableCheck への問い合わせは、ユカワタンが約2リクエスト/5分 (12/25の1日をランチ・ディナー起点の2回)、
+  ロオジエが約16リクエスト/15分です (ロオジエ停止中の現在は **約12リクエスト/時**)。
   リクエスト間には1秒の待機を入れています。
 
 ## ローカルでの実行
@@ -218,8 +245,11 @@ NTFY_TOPIC=あなたのトピック scripts/check_all.sh check
 
 - **「チェックが失敗しています」の通知が来た**:
   TableCheck 側の仕様変更の可能性があります。
-  **Actions → probe-tablecheck-api → Run workflow** を実行すると、
+  **Actions → probe-reservation-site → Run workflow** を実行すると、
   現在のAPIの応答がログに出るので原因調査に使えます。
+  - `site = tablecheck-shop`, `target = 店舗slug`, `date = 監視日` … 新旧どちらの予約画面か、
+    その日の時間枠と空き (○/×)、予約アプリのAPI定義の一覧を表示 (ユカワタンはこちら)
+  - `site = tablecheck` … 旧UIの店舗の人数セレクタや1名枠の予約可否を確認
 - **HTTP 429**: 該当店舗のワークフローだけ30分休止し、もう一方の監視は継続します。
 - **通知が多すぎる/少なすぎる**: `config.toml` の `time_ranges` や `dates` で絞り込めます。
 

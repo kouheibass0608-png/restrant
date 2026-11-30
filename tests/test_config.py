@@ -76,6 +76,34 @@ class LoadConfigTest(unittest.TestCase):
             "https://www.tablecheck.com/ja/shops/joelrobuchon/reserve",
         )
 
+    def test_booking_mode(self):
+        content = MINIMAL.replace(
+            'time_ranges = ["17:00-22:00"]',
+            'time_ranges = []\ndates = ["2026-12-25"]\n\n[api]\nmode = "booking"',
+        )
+        cfg = load_config(self._write(content))
+        self.assertEqual(cfg.api_mode, "booking")
+        self.assertEqual(cfg.booking_api_base_url, "https://production-booking.tablecheck.com/v2")
+        self.assertEqual(
+            cfg.reserve_page_url, "https://www.tablecheck.com/ja/joelrobuchon/reserve"
+        )
+
+    def test_booking_mode_requires_explicit_dates(self):
+        content = MINIMAL + '\n[api]\nmode = "booking"\n'
+        with self.assertRaises(ConfigError):
+            load_config(self._write(content))
+
+    def test_unknown_api_mode_raises(self):
+        with self.assertRaises(ConfigError):
+            load_config(self._write(MINIMAL + '\n[api]\nmode = "graphql"\n'))
+
+    def test_repository_config_is_valid(self):
+        # リポジトリの config*.toml がすべて読み込めること
+        root = Path(__file__).resolve().parent.parent
+        for path in sorted(root.glob("config*.toml")):
+            with self.subTest(path=path.name):
+                load_config(path)
+
     def test_months_ahead_end(self):
         cfg = load_config(
             self._write(
