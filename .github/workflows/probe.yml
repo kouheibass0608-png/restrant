@@ -10,9 +10,14 @@ on:
         type: choice
         options:
           - tablecheck
+          - tablecheck-shop
           - omakase
       target:
         description: "店舗の識別子 (TableCheck: slug / OMAKASE: restaurant id)"
+        required: false
+        default: ""
+      date:
+        description: "tablecheck-shop で調べる日付 (YYYY-MM-DD・空なら2週間後)"
         required: false
         default: ""
 
@@ -30,8 +35,15 @@ jobs:
           python-version: "3.12"
 
       - name: Probe TableCheck
-        if: ${{ inputs.site != 'omakase' }}
+        if: ${{ inputs.site == 'tablecheck' }}
         run: python scripts/probe_api.py "${{ inputs.target || 'joelrobuchon' }}"
+
+      - name: Probe TableCheck shop page (タイムテーブルが disabled の店舗の調査)
+        if: ${{ inputs.site == 'tablecheck-shop' }}
+        env:
+          TARGET: ${{ inputs.target || 'blestoncourt-yukawatan' }}
+          DATE: ${{ inputs.date }}
+        run: python scripts/probe_tablecheck_shop.py "$TARGET" "$DATE"
 
       - name: Probe OMAKASE
         if: ${{ inputs.site == 'omakase' }}
