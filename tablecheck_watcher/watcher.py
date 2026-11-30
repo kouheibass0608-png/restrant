@@ -5,6 +5,7 @@ from __future__ import annotations
 import calendar
 import datetime as dt
 import json
+import time
 from zoneinfo import ZoneInfo
 
 from .config import Config
@@ -148,6 +149,36 @@ def _count_slots(avail: Availability) -> int:
     return sum(len(times) for days in avail.values() for times in days.values())
 
 
+# dry-run で全枠を表示するのは、dates で日付を絞っているときだけ (リクエスト数を抑える)。
+MAX_GRID_DATES = 7
+
+
+def format_grid_line(date_s: str, row: dict[str, bool]) -> str:
+    """dry-run 用の1日分の枠一覧。○=空き ×=満席。"""
+    if not row:
+        return (
+            f"{format_date_ja(date_s)}: Web予約の枠がありません"
+            " (休業日・受付期間外・Web予約対象外など。このままでは空きを検知できません)"
+        )
+    cells = " ".join(f"{t}{'○' if ok else '×'}" for t, ok in row.items())
+    return f"{format_date_ja(date_s)}: {cells}"
+
+
+def print_slot_grid(client: TableCheckClient, cfg: Config, dates: list[str]) -> None:
+    """dry-run 用: 対象日の全枠を表示し、満席なのか枠自体が無いのかを確認できるようにする。"""
+    if not cfg.dates or not dates or len(dates) > MAX_GRID_DATES:
+        return
+    print("枠一覧 (○=空き ×=満席):")
+    for size in cfg.party_sizes:
+        grid: dict[str, dict[str, bool]] = {}
+        for date in dates:
+            if date not in grid:
+                if cfg.request_interval > 0:
+                    time.sleep(cfg.request_interval)
+                grid.update(client.fetch_grid(date, size))
+            print(f"  {size}名 {format_grid_line(date, grid.get(date, {}))}")
+
+
 def run(cfg: Config, state_path: str, *, dry_run: bool = False) -> int:
     now = dt.datetime.now(JST)
     today = now.date()
@@ -193,6 +224,7 @@ def run(cfg: Config, state_path: str, *, dry_run: bool = False) -> int:
 
     if dry_run:
         print(json.dumps(avail, ensure_ascii=False, indent=1))
+        print_slot_grid(client, cfg, dates)
         return 0
 
     if prev is None:

@@ -8,6 +8,7 @@ from tablecheck_watcher.tablecheck import (
     TableCheckClient,
     TableCheckError,
     TableCheckRateLimitError,
+    parse_timetable_grid,
     parse_timetable_response,
     seconds_to_hhmm,
 )
@@ -74,6 +75,25 @@ class ParseTimetableResponseTest(unittest.TestCase):
             parse_timetable_response({"foo": "bar"})
         with self.assertRaises(TableCheckError):
             parse_timetable_response({"queried_date": "2026-08-12", "data": {}})
+
+
+class ParseTimetableGridTest(unittest.TestCase):
+    def test_includes_full_slots(self):
+        grid = parse_timetable_grid(SAMPLE)
+        self.assertEqual(
+            grid["2026-08-12"], {"16:30": False, "18:00": True, "19:00": True}
+        )
+        self.assertEqual(grid["2026-08-13"], {"16:30": False})
+
+    def test_day_without_slots_is_empty(self):
+        data = {"queried_date": "2026-12-25", "data": {"slots": {"2026-12-25": {}}}}
+        self.assertEqual(parse_timetable_grid(data), {"2026-12-25": {}})
+
+    def test_fetch_grid_rejects_disabled_status(self):
+        client = TableCheckClient(Config())
+        with mock.patch.object(client, "_get_json", return_value={"status": "disabled"}):
+            with self.assertRaises(TableCheckError):
+                client.fetch_grid("2026-12-25", 2)
 
 
 class FetchAvailabilityTest(unittest.TestCase):

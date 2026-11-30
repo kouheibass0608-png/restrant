@@ -82,6 +82,25 @@ def parse_timetable_response(data: dict) -> tuple[str, dict[str, list[str]]]:
     return str(queried), days
 
 
+def parse_timetable_grid(data: dict) -> dict[str, dict[str, bool]]:
+    """レスポンスを {日付: {"HH:MM": 空きの有無}} に変換する (満席の枠も含む)。
+
+    dry-run の診断用。parse_timetable_response は空き枠しか返さないため、
+    「満席」と「そもそもWeb予約の枠が無い日」を区別するのに使う。
+    """
+    slots = ((data or {}).get("data") or {}).get("slots") or {}
+    grid: dict[str, dict[str, bool]] = {}
+    for date, times in slots.items():
+        row: dict[str, bool] = {}
+        if isinstance(times, dict):
+            for info in times.values():
+                if isinstance(info, dict) and "seconds" in info:
+                    hhmm = seconds_to_hhmm(int(info["seconds"]))
+                    row[hhmm] = row.get(hhmm, False) or bool(info.get("available"))
+        grid[str(date)] = dict(sorted(row.items()))
+    return grid
+
+
 class TableCheckClient:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -118,20 +137,28 @@ class TableCheckClient:
         except (json.JSONDecodeError, UnicodeDecodeError) as e:
             raise TableCheckError(f"JSONを解析できません: {raw[:200]!r}") from e
 
-    def fetch_timetable(
-        self, start_date: str, num_people: int
-    ) -> tuple[str, dict[str, list[str]]]:
-        """start_date からの1週間分の空き状況を取得する。"""
+    def _timetable_url(self, start_date: str, num_people: int) -> str:
         params = {
             "reservation[start_date]": start_date,
             "reservation[num_people_adult]": num_people,
             "reservation[num_people_child]": 0,
         }
-        url = (
+        return (
             f"https://www.tablecheck.com/{self.cfg.locale}/shops/{self.cfg.shop_slug}"
             f"/available/timetable?{urllib.parse.urlencode(params)}"
         )
-        return parse_timetable_response(self._get_json(url))
+
+    def fetch_timetable(
+        self, start_date: str, num_people: int
+    ) -> tuple[str, dict[str, list[str]]]:
+        """start_date からの1週間分の空き状況を取得する。"""
+        return parse_timetable_response(self._get_json(self._timetable_url(start_date, num_people)))
+
+    def fetch_grid(self, start_date: str, num_people: int) -> dict[str, dict[str, bool]]:
+        """start_date からの1週間分の全枠を、満席の枠も含めて取得する (dry-run の診断用)。"""
+        data = self._get_json(self._timetable_url(start_date, num_people))
+        parse_timetable_response(data)  # 形式チェック (不正なら TableCheckError)
+        return parse_timetable_grid(data)
 
     def fetch_availability(self, dates: list[str], num_people: int) -> dict[str, list[str]]:
         """指定人数について、対象日付をカバーする範囲の空き状況を取得する。
