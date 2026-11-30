@@ -292,6 +292,38 @@ def main() -> None:
         }
         show_api(f"meals_v2 {date_s} {n}名", url, body, *request(url, body=body, headers=headers)[:2])
 
+    # availability_v5 が「満席だから空」なのか「この店では使われていないから空」なのかを、
+    # 空きがありそうな先の日付・広い期間で確かめる。chain (系列店の空き) も試す。
+    far = today + dt.timedelta(days=45)
+    url = f"{BOOKING_API}/booking/availability_v5/dates"
+    body = {
+        **common,
+        "start_at": dt.datetime.combine(today + dt.timedelta(days=2), dt.time(0, 0), tzinfo=JST).isoformat(),
+        "service_category_ids": [],
+        "start_date": (today + dt.timedelta(days=2)).isoformat(),
+        "end_date": (today + dt.timedelta(days=90)).isoformat(),
+    }
+    show_api("dates 参考: 90日間", url, body, *request(url, body=body, headers=headers)[:2])
+    for d_s in (target_d, far):
+        at = dt.datetime.combine(d_s, dt.time(18, 0), tzinfo=JST).isoformat()
+        url = f"{BOOKING_API}/booking/availability_v5/grid"
+        body = {**common, "start_at": at, "service_category_ids": []}
+        show_api(f"grid {at}", url, body, *request(url, body=body, headers=headers)[:2])
+        url = f"{BOOKING_API}/booking/availability_v5/chain"
+        body = {"shop_id": slug, "start_at": at, **pax, "use_experience_page": False, "voucher_ids": []}
+        show_api(f"chain {at}", url, body, *request(url, body=body, headers=headers)[:2])
+
+    url = f"{BOOKING_API}/booking/menu_items"
+    body = {
+        "shop_id": slug,
+        "start_date": target,
+        "start_at": dt.datetime.combine(target_d, dt.time(18, 0), tzinfo=JST).isoformat(),
+        "use_experience_page": False,
+        "menu_item_ids": [],
+        "menu_list_ids": [],
+    }
+    show_api(f"menu_items {target}", url, body, *request(url, body=body, headers=headers)[:2])
+
     # availability_v5 は start_at の書式 (UTC・ミリ秒付き) で結果が変わるか
     at_utc = dt.datetime.combine(target_d, dt.time(18, 0), tzinfo=JST).astimezone(dt.timezone.utc)
     at_s = at_utc.strftime("%Y-%m-%dT%H:%M:%S.000Z")
