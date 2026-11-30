@@ -384,6 +384,12 @@ def main() -> None:
         print(f"\n=== {client.rsplit('/', 1)[-1]} -> HTTP {st_js} ({len(js)} bytes) ===")
         if st_js == 200:
             print_api_definitions(js, r"(?i)availability_v5/(dates|grid)|booking_pages|meals|closest_open")
+            # 予約ページURLのクエリ (人数・日時の事前入力) の扱い
+            for pat in (r'"num_people"', r'"start_time"', r'"start_date"', r'"pax_adult"'):
+                m_ctx = list(re.finditer(pat, js))[:4]
+                print(f"\n--- 文脈: {pat} ({len(list(re.finditer(pat, js)))}件) ---")
+                for m in m_ctx:
+                    print(f"  …{squash(js[max(0, m.start() - 300):m.end() + 300], 700)}…")
 
     print("\nprobe done")
 
