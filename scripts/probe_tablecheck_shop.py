@@ -270,19 +270,37 @@ def main() -> None:
         body = {**common, "start_at": at, "service_category_ids": [c for c, _ in categories[:4]]}
         show_api(f"grid {hhmm} (全カテゴリ)", url, body, *request(url, body=body, headers=headers)[:2])
 
+    # meals_v2: 指定日の時間枠 (t=UTC日時, a=空き, rr=リクエスト予約可)。
+    # a が本当の空き状況か (人数・日付で変わるか) を確かめるため、条件を変えて比べる。
     url = f"{BOOKING_API}/booking/meals_v2"
-    for cid, name in [("", "指定なし")] + categories[:3]:
+    checks = [(target, 2), (target, 8), (target, 1)]
+    for delta in (-1, 1):
+        checks.append(((target_d + dt.timedelta(days=delta)).isoformat(), 2))
+    checks.append(((today + dt.timedelta(days=120)).isoformat(), 2))
+    for date_s, n in checks:
         body = {
             "shop_id": slug,
-            "date": target,
+            "date": date_s,
             "bookable_menu_item_ids": [],
             "bookable_menu_list_ids": [],
             "voucher_ids": [],
             "menu_item_ids": [],
-            **pax,
-            **({"service_category_id": cid} if cid else {}),
+            "pax_adult": n,
+            "pax_senior": 0,
+            "pax_child": 0,
+            "pax_baby": 0,
         }
-        show_api(f"meals_v2 (カテゴリ {name})", url, body, *request(url, body=body, headers=headers)[:2])
+        show_api(f"meals_v2 {date_s} {n}名", url, body, *request(url, body=body, headers=headers)[:2])
+
+    # availability_v5 は start_at の書式 (UTC・ミリ秒付き) で結果が変わるか
+    at_utc = dt.datetime.combine(target_d, dt.time(18, 0), tzinfo=JST).astimezone(dt.timezone.utc)
+    at_s = at_utc.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    url = f"{BOOKING_API}/booking/availability_v5/grid"
+    body = {**common, "start_at": at_s, "service_category_ids": []}
+    show_api(f"grid {at_s}", url, body, *request(url, body=body, headers=headers)[:2])
+    url = f"{BOOKING_API}/booking/availability_v5/dates"
+    body = {**common, "start_at": at_s, "service_category_ids": [], "start_date": target, "end_date": target}
+    show_api(f"dates {at_s}", url, body, *request(url, body=body, headers=headers)[:2])
 
     url = f"{BOOKING_API}/booking/calendar"
     month_start = target_d.replace(day=1)
