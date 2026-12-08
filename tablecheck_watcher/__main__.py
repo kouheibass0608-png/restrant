@@ -1,8 +1,9 @@
-"""CLI エントリポイント: python -m tablecheck_watcher [check|test-notify]"""
+"""CLI エントリポイント: python -m tablecheck_watcher [check|test-notify|has-targets]"""
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import sys
 
 from . import watcher
@@ -12,7 +13,9 @@ from .notify import NotifyError, send_ntfy
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="tablecheck_watcher", description="TableCheck 空席監視")
-    p.add_argument("command", nargs="?", default="check", choices=["check", "test-notify"])
+    p.add_argument(
+        "command", nargs="?", default="check", choices=["check", "test-notify", "has-targets"]
+    )
     p.add_argument("--config", default="config.toml", help="設定ファイルのパス")
     p.add_argument("--state", default="state.json", help="状態ファイルのパス")
     p.add_argument(
@@ -27,6 +30,12 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         print(f"設定エラー: {e}", file=sys.stderr)
         return 2
+
+    if args.command == "has-targets":
+        # 監視する日付がまだ残っているか (GitHub Actions のループ継続判定用)。true / false を出力。
+        today = dt.datetime.now(watcher.JST).date()
+        print("true" if watcher.target_dates(cfg, today) else "false")
+        return 0
 
     try:
         if args.command == "test-notify":
