@@ -1,0 +1,45 @@
+# TableCheck 空席監視の設定 (軽井沢 ピレネー)
+# 12/25 の軽井沢日帰りクリスマスのキャンセル待ち。ユカワタン (config.toml) と同じ監視ループで確認する。
+
+[shop]
+slug = "karuizawa-pyrenees"                    # TableCheck の店舗スラッグ
+name = "軽井沢 ピレネー"
+locale = "ja"
+
+[search]
+# 監視する人数。この店の予約ページで選べるのは2〜8名 (2026-12 確認)。
+num_people = [2]
+# 監視する時間帯。空リスト = 全時間帯 (ランチ・ディナーとも)。
+# 例: ディナーのみにする場合 → time_ranges = ["17:00-22:00"]
+time_ranges = []
+dates = ["2026-12-25"]
+# 監視する席の種類 (TableCheck のサービスカテゴリID)。この店は席の種類の選択が必須で、
+# 指定しないと空き枠が返らない。冬の夜なので店内の席だけを監視する (2026-12 確認):
+#   672c84e9b2b57800254295a2 テーブル席
+#   6790ab7b62e89f02a9d92fb3 カウンター席
+#   67bfd27304e9485a31813e6f 屋根付き屋外席（ペット同席可）  ← 監視しない
+#   69a01053344aa7b9af3438ab ガーデン席                       ← 監視しない
+service_category_ids = [
+  "672c84e9b2b57800254295a2",
+  "6790ab7b62e89f02a9d92fb3",
+]
+
+[notify]
+# チェックがこの回数連続で失敗したら、一度だけ警告通知を送る
+failure_warning_threshold = 12
+
+[notify.ntfy]
+server = "https://ntfy.sh"
+# topic は秘密情報なのでリポジトリには書かず、環境変数 NTFY_TOPIC で渡す (GitHub Actions の Secrets)
+topic = ""
+token = ""
+
+[api]
+# 新しい予約アプリと同じ空席API (production-booking.tablecheck.com) を使う。
+# 旧UIの available/timetable もまだ応答するが、席の種類を区別せず、
+# 実際の予約画面では空いていない枠まで「空き」と返すため使わない (2026-12 確認)。
+mode = "booking"
+base_url = "https://production.tablecheck.com/v2"
+booking_base_url = "https://production-booking.tablecheck.com/v2"
+request_timeout = 30      # 秒
+request_interval = 1.0    # 連続リクエスト間の待機秒数 (サーバーへの配慮)

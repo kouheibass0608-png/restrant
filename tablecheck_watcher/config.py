@@ -39,6 +39,9 @@ class Config:
     months_ahead_end: int | None = None
     time_ranges: list[str] = field(default_factory=list)
     dates: list[str] = field(default_factory=list)
+    # booking 方式で監視する席の種類 (TableCheck のサービスカテゴリID)。空 = 指定なし。
+    # 席の種類の選択が必須の店舗では、指定しないと空き枠が返らない。
+    service_category_ids: list[str] = field(default_factory=list)
     failure_warning_threshold: int = 12
     ntfy: NtfyConfig = field(default_factory=NtfyConfig)
     api_base_url: str = "https://production.tablecheck.com/v2"
@@ -80,6 +83,7 @@ def load_config(path: str | Path = "config.toml") -> Config:
         ),
         time_ranges=list(search.get("time_ranges", [])),
         dates=[str(d) for d in search.get("dates", [])],
+        service_category_ids=[str(c) for c in search.get("service_category_ids", [])],
         failure_warning_threshold=int(notify.get("failure_warning_threshold", 12)),
         ntfy=NtfyConfig(
             server=ntfy.get("server", "https://ntfy.sh"),

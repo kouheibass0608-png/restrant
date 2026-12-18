@@ -88,6 +88,14 @@ class LoadConfigTest(unittest.TestCase):
             cfg.reserve_page_url, "https://www.tablecheck.com/ja/joelrobuchon/reserve"
         )
 
+    def test_service_category_ids(self):
+        content = MINIMAL.replace(
+            'time_ranges = ["17:00-22:00"]',
+            'time_ranges = []\nservice_category_ids = ["672c84e9b2b57800254295a2"]',
+        )
+        cfg = load_config(self._write(content))
+        self.assertEqual(cfg.service_category_ids, ["672c84e9b2b57800254295a2"])
+
     def test_booking_mode_requires_explicit_dates(self):
         content = MINIMAL + '\n[api]\nmode = "booking"\n'
         with self.assertRaises(ConfigError):
