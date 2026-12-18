@@ -5,6 +5,8 @@
 > **監視中 (2026-12-01〜)**: `check.yml` の監視対象をロブションから
 > [ブレストンコート ユカワタン](https://www.tablecheck.com/ja/shops/blestoncourt-yukawatan/reserve)
 > に切り替えました。**2026/12/25・2名**（ランチ・ディナーとも）のキャンセル待ちです。
+> 2026-12-18 から [軽井沢 ピレネー](https://www.tablecheck.com/ja/karuizawa-pyrenees/reserve)
+> (12/25・2名・店内のテーブル席/カウンター席) も同じワークフロー (`check-karuizawa`) で監視しています。
 
 > **監視停止中 (2026-08-16)**: ロブション・ロオジエは目的の日程を予約できたため停止しています。
 > ロオジエの設定・取得履歴は保持、ロブションの設定は git の履歴 (2026-08-16 以前の `config.toml`) から復元できます。
@@ -107,9 +109,15 @@ mode = "booking"
 
 ## 設定の変更
 
+`check.yml` で監視する店舗は、ワークフローの `SHOPS` (`設定ファイル:状態ファイル` を空白区切り) で決まります。
+状態ファイルを増やすときは `scripts/persist_state.sh` の対応一覧にも追加してください。
+席の種類の選択が必須の店舗 (ピレネーなど) は、`[search] service_category_ids` に監視する席の種類のIDを
+書きます (IDと名前は `probe-reservation-site` の `tablecheck-shop` で確認できます)。
+
 | 店舗 | ワークフロー | 間隔 | 設定 | 状態 |
 |---|---|---:|---|---|
 | ブレストンコート ユカワタン (旧: ロブション) | `check.yml` | 5分 | `config.toml` | `state.json` |
+| 軽井沢 ピレネー (ユカワタンと同じループ) | `check.yml` | 5分 | `config.pyrenees.toml` | `state.pyrenees.json` |
 | ロオジエ | `check-losier.yml` | 15分 | `config.losier.toml` | `state.losier.json` |
 
 ユカワタンは2名、ランチ・ディナー両方、`dates` に指定した 2026/12/25 だけを監視します。

@@ -262,21 +262,26 @@ class TableCheckClient:
         """booking 方式: date_s (JST) の空き時刻を availability_v5/grid で取得する。"""
         day = dt.date.fromisoformat(date_s)
         times: set[str] = set()
+        # 席の種類の選択が必須の店舗は、種類ごとに問い合わせて空き時刻を合わせる
+        categories: list[list[str]] = [[c] for c in self.cfg.service_category_ids] or [[]]
         for anchor in BOOKING_GRID_ANCHORS:
             hour, minute = map(int, anchor.split(":"))
-            body = {
-                "shop_id": self.cfg.shop_slug,
-                "start_at": dt.datetime.combine(day, dt.time(hour, minute), tzinfo=JST).isoformat(),
-                **self._booking_pax(num_people),
-                "service_category_ids": [],
-                "voucher_ids": [],
-                "orders": [],
-                "use_experience_page": False,
-            }
-            data = self._post_json(
-                f"{self.cfg.booking_api_base_url}/booking/availability_v5/grid", body
-            )
-            times.update(parse_booking_grid_response(data, date_s))
+            for category_ids in categories:
+                body = {
+                    "shop_id": self.cfg.shop_slug,
+                    "start_at": dt.datetime.combine(
+                        day, dt.time(hour, minute), tzinfo=JST
+                    ).isoformat(),
+                    **self._booking_pax(num_people),
+                    "service_category_ids": category_ids,
+                    "voucher_ids": [],
+                    "orders": [],
+                    "use_experience_page": False,
+                }
+                data = self._post_json(
+                    f"{self.cfg.booking_api_base_url}/booking/availability_v5/grid", body
+                )
+                times.update(parse_booking_grid_response(data, date_s))
         return sorted(times)
 
     def fetch_booking_meal_times(self, date_s: str, num_people: int) -> list[str]:

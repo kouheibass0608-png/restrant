@@ -7,7 +7,7 @@ cd "${GITHUB_WORKSPACE:-.}" || exit 1
 
 state_file="${1:-state.json}"
 case "$state_file" in
-  state.json|state.losier.json) ;;
+  state.json|state.losier.json|state.pyrenees.json) ;;
   *)
     echo "未対応の状態ファイルです: ${state_file}" >&2
     exit 2

@@ -186,6 +186,35 @@ class BookingClientTest(unittest.TestCase):
         self.assertEqual(bodies[0]["shop_id"], "blestoncourt-yukawatan")
         self.assertEqual(bodies[0]["pax_adult"], 2)
 
+    def test_queries_each_service_category_and_merges_times(self):
+        client = TableCheckClient(
+            Config(
+                shop_slug="karuizawa-pyrenees",
+                api_mode="booking",
+                dates=["2026-12-25"],
+                service_category_ids=["table", "counter"],
+                request_interval=0,
+            )
+        )
+        counter_dinner = {
+            "availability_grid": {
+                "code": "success",
+                "data": [{"t": "2026-12-25T10:00:00Z", "a": True, "sc": "counter"}],
+            }
+        }
+        with mock.patch.object(
+            client,
+            "_post_json",
+            side_effect=[BOOKING_GRID_EMPTY, BOOKING_GRID_EMPTY, BOOKING_GRID_EMPTY, counter_dinner],
+        ) as post:
+            result = client.fetch_availability(["2026-12-25"], 2)
+        self.assertEqual(result, {"2026-12-25": ["19:00"]})
+        sent = [(c.args[1]["start_at"][11:16], c.args[1]["service_category_ids"]) for c in post.call_args_list]
+        self.assertEqual(
+            sent,
+            [("12:00", ["table"]), ("12:00", ["counter"]), ("18:00", ["table"]), ("18:00", ["counter"])],
+        )
+
     def test_fully_booked_day_is_omitted(self):
         client = self._client()
         with mock.patch.object(client, "_post_json", return_value=BOOKING_GRID_EMPTY):
