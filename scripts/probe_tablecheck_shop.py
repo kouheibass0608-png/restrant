@@ -135,6 +135,16 @@ def main() -> None:
     url = f"https://www.tablecheck.com/ja/shops/{slug}/available/timetable?{urllib.parse.urlencode(params)}"
     st, text, _ = request(url, headers={"X-Requested-With": "XMLHttpRequest"})
     print(f"\n=== 旧UIのタイムテーブルAPI (api.mode = \"timetable\") ===\nGET {url}\nHTTP {st}: {squash(text, 300)}")
+    try:
+        day_slots = ((json.loads(text).get("data") or {}).get("slots") or {}).get(target) or {}
+        row = sorted(
+            (int(v["seconds"]), bool(v.get("available")), v.get("meal"))
+            for v in day_slots.values()
+            if isinstance(v, dict) and "seconds" in v
+        )
+        print(f"  {target}: " + " ".join(f"{sec // 3600:02d}:{sec % 3600 // 60:02d}{'○' if ok else '×'}({meal})" for sec, ok, meal in row))
+    except (json.JSONDecodeError, AttributeError, TypeError, ValueError):
+        pass
 
     print("\n=== 店舗設定 (予約ページに埋め込み) ===")
     for key in (
@@ -197,6 +207,77 @@ def main() -> None:
                 if day == target:
                     open_times.add(hhmm)
 
+    # input_service_category = "required" の店舗は、席の種類 (サービスカテゴリ) を指定しないと
+    # grid が空になることがある。booking_pages からカテゴリを取り、カテゴリごとに試す。
+    headers = {
+        "Accept": "application/json, text/plain, */*",
+        "Booking-Page-Version": "v2",
+        "Origin": "https://www.tablecheck.com",
+        "Referer": f"https://www.tablecheck.com/ja/{slug}/reserve/landing",
+    }
+    url = f"{BOOKING_API}/booking/booking_pages?shop_slug={slug}&locale=ja"
+    st_bp, text_bp, _ = request(url, headers=headers)
+    print(f"\n--- booking_pages (店舗設定) ---\nGET {url}\nHTTP {st_bp}")
+    categories: list[tuple[str, str]] = []
+
+    def walk(value: object) -> None:
+        if isinstance(value, dict):
+            for k, v in value.items():
+                if k == "service_categories" and isinstance(v, list):
+                    for item in v:
+                        if isinstance(item, dict) and item.get("id"):
+                            name = next(
+                                (
+                                    t.get("translation")
+                                    for t in item.get("name_translations") or []
+                                    if isinstance(t, dict) and t.get("locale") == "ja"
+                                ),
+                                item.get("name") or "",
+                            )
+                            pair = (str(item["id"]), str(name))
+                            if pair not in categories:
+                                categories.append(pair)
+                                brief = {kk: vv for kk, vv in item.items() if not kk.endswith("_translations")}
+                                print(f"  カテゴリ {pair[0]} {pair[1]!r}: {squash(json.dumps(brief, ensure_ascii=False), 400)}")
+                walk(v)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v)
+
+    try:
+        walk(json.loads(text_bp))
+    except json.JSONDecodeError:
+        print(squash(text_bp, 400))
+    if not categories:
+        print("  サービスカテゴリなし")
+
+    by_category: dict[str, set[str]] = {}
+    for cid, name in categories[:6]:
+        found: set[str] = set()
+        for anchor in ("12:00", "18:00"):
+            h, mi = map(int, anchor.split(":"))
+            grid = post_booking(
+                f"grid {anchor} カテゴリ {name}",
+                "/booking/availability_v5/grid",
+                {
+                    "shop_id": slug,
+                    "start_at": dt.datetime.combine(target_d, dt.time(h, mi), tzinfo=JST).isoformat(),
+                    **pax,
+                    "service_category_ids": [cid],
+                    "voucher_ids": [],
+                    "orders": [],
+                    "use_experience_page": False,
+                },
+                slug,
+            )
+            data = (grid or {}).get("availability_grid", {}).get("data") if isinstance(grid, dict) else None
+            for slot in data if isinstance(data, list) else []:
+                if isinstance(slot, dict) and slot.get("a") and slot.get("t"):
+                    day, hhmm = jst_hhmm(slot["t"])
+                    if day == target:
+                        found.add(hhmm)
+        by_category[name] = found
+
     month_start = target_d.replace(day=1)
     month_end = (month_start + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
     cal = post_booking(
@@ -219,9 +300,12 @@ def main() -> None:
     print(f"\n=== まとめ {target}・{people}名 (○=空き ×=満席) ===")
     print(f"  カレンダー: {day_flags}")
     if all_times | open_times:
-        print("  " + " ".join(f"{t}{'○' if t in open_times else '×'}" for t in sorted(all_times | open_times)))
+        print("  カテゴリ指定なし: " + " ".join(f"{t}{'○' if t in open_times else '×'}" for t in sorted(all_times | open_times)))
     else:
         print("  Web予約の時間枠がありません (休業日・受付期間外など)")
+    for name, found in by_category.items():
+        times = sorted(all_times | found)
+        print(f"  カテゴリ {name}: " + " ".join(f"{t}{'○' if t in found else '×'}" for t in times))
 
     # ------------------------------------------------------------------ 参考: API定義
     srcs = re.findall(r'<script[^>]+src="([^"]+)"', page)
