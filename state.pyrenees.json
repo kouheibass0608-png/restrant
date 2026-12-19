@@ -2,7 +2,7 @@
  "availability": {
   "2": {}
  },
- "consecutive_failures": 1,
+ "consecutive_failures": 0,
  "failure_notified": false,
  "last_checked_at": "2026-12-20T07:37:01.158008+09:00"
 }
