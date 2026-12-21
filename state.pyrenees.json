@@ -1,8 +1,12 @@
 {
  "availability": {
-  "2": {}
+  "2": {
+   "2026-12-25": [
+    "13:30"
+   ]
+  }
  },
  "consecutive_failures": 0,
  "failure_notified": false,
- "last_checked_at": "2026-12-20T07:37:01.158008+09:00"
+ "last_checked_at": "2026-12-22T01:17:22.861448+09:00"
 }
