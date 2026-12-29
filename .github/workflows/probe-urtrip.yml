@@ -1,0 +1,14 @@
+name: probe-urtrip
+on:
+  push:
+    branches: ["claude/miracosta-urtrip"]
+    paths: ["scripts/probe_urtrip.py"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/probe_urtrip.py
