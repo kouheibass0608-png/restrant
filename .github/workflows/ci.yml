@@ -6,6 +6,7 @@ on:
       - "tablecheck_watcher/**"
       - "tests/**"
       - "config*.toml"
+      - "urtrip_watcher.py"
       - "scripts/check_all.sh"
       - "scripts/persist_state.sh"
       - ".github/workflows/check*.yml"

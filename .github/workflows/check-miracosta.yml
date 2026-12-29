@@ -1,0 +1,89 @@
+name: check-miracosta
+
+# ホテルミラコスタ 2027/2/11 泊・スペチアーレの空きを、ユアトリップの空室カレンダーで15分ごとに確認する。
+# 続け方は check.yml と同じ: 監視ループは開始時に次の実行 (mode=loop) を起動し、
+# 次の実行は concurrency で待機して、今の実行が終わると引き継ぐ。
+# 2/11 を過ぎると確認も次の起動もしなくなる。手動で止めるときは Actions 画面で Disable する。
+
+on:
+  schedule:
+    - cron: "26 * * * *" # 連鎖が途切れたときの再開用
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "loop: 監視を始める / dry-run: 今の空きを表示するだけ (通知しない)"
+        required: false
+        default: "dry-run"
+        type: choice
+        options:
+          - dry-run
+          - loop
+
+env:
+  CHECK_INTERVAL: 900 # 15分。個人サイトなので短くしない
+  REFUSED_BACKOFF: 3600 # HTTP 403/429 のときは1時間空ける
+  LOOP_MINUTES: 270 # 最後の待ち時間を足してもジョブの上限 (6時間) に収まる長さ
+
+permissions:
+  contents: write # state.miracosta.json のコミット
+  actions: write # 次の実行の起動
+
+concurrency:
+  group: ${{ inputs.mode == 'dry-run' && format('check-miracosta-{0}', github.run_id) || 'check-miracosta-loop' }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dry run
+        if: ${{ inputs.mode == 'dry-run' }}
+        run: python urtrip_watcher.py dry-run --dates 2027-02-11 2027-02-08
+
+      - name: Check remaining target date
+        id: target
+        run: echo "active=$(python urtrip_watcher.py is-active)" >> "$GITHUB_OUTPUT"
+
+      - name: Queue next run
+        if: ${{ inputs.mode != 'dry-run' && steps.target.outputs.active == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh workflow run check-miracosta.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f mode=loop; then
+              echo "次の実行を起動しました。今の実行が終わるまで待機します。"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::warning::次の実行を起動できませんでした (定期実行で再開します)"
+
+      - name: Watch MiraCosta
+        if: ${{ inputs.mode != 'dry-run' && steps.target.outputs.active == 'true' }}
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+        run: |
+          deadline=$(( $(date +%s) + LOOP_MINUTES * 60 ))
+          while [ "$(python urtrip_watcher.py is-active)" = "true" ]; do
+            echo "--- $(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M:%S JST') ---"
+            delay=$CHECK_INTERVAL
+            status=0
+            python urtrip_watcher.py check || status=$?
+            if [ "$status" -eq 75 ]; then
+              delay=$REFUSED_BACKOFF
+              echo "::warning::サイトに拒否されました。${delay}秒空けます"
+            elif [ "$status" -ne 0 ]; then
+              echo "::warning::確認に失敗しました (status=${status}; 継続します)"
+            fi
+            scripts/persist_state.sh state.miracosta.json
+            # 次の実行に引き継ぐ前にも待つ (引き継ぎ直後に続けて読み込まないため)
+            sleep "$delay"
+            [ "$(date +%s)" -lt "$deadline" ] || break
+          done
